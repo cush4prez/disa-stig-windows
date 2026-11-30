@@ -3,8 +3,8 @@
 
 - name: Set Windows backup folder path
   ansible.builtin.set_fact:
-    windows_stig_with_rollback_backup_dir: "{{ (windows_stig_with_rollback_backup_root | trim).replace('/', '\\').rstrip('\\') }}\\backup_{{ windows_stig_with_rollback_backup_timestamp | trim }}"
-    windows_stig_with_rollback_backup_archive: "{{ (windows_stig_with_rollback_backup_root | trim).replace('/', '\\').rstrip('\\') }}\\{{ windows_stig_with_rollback_backup_name | trim }}.zip"
+    windows_stig_with_rollback_backup_dir: '{{ (windows_stig_with_rollback_backup_root | trim | regex_replace("[/\\\\]+$", "")) }}\backup_{{ windows_stig_with_rollback_backup_timestamp | trim }}'
+    windows_stig_with_rollback_backup_archive: '{{ (windows_stig_with_rollback_backup_root | trim | regex_replace("[/\\\\]+$", "")) }}\{{ windows_stig_with_rollback_backup_name | trim }}.zip'
 
 - name: Create backup directory
   ansible.windows.win_file:
