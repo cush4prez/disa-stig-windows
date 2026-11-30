@@ -3,8 +3,8 @@
 
 - name: Set Windows backup folder path
   ansible.builtin.set_fact:
-    windows_stig_with_rollback_backup_dir: "{{ windows_stig_with_rollback_backup_root }}/backup_{{ windows_stig_with_rollback_backup_timestamp }}"
-    windows_stig_with_rollback_backup_archive: "{{ windows_stig_with_rollback_backup_root }}/{{ windows_stig_with_rollback_backup_name }}.zip"
+    windows_stig_with_rollback_backup_dir: "{{ (windows_stig_with_rollback_backup_root | trim).replace('/', '\\').rstrip('\\') }}\\backup_{{ windows_stig_with_rollback_backup_timestamp | trim }}"
+    windows_stig_with_rollback_backup_archive: "{{ (windows_stig_with_rollback_backup_root | trim).replace('/', '\\').rstrip('\\') }}\\{{ windows_stig_with_rollback_backup_name | trim }}.zip"
 
 - name: Create backup directory
   ansible.windows.win_file:
@@ -38,7 +38,7 @@
 
     # 6. Metadata
     @{
-      backup_name = "{{ windows_stig_with_rollback_backup_name }}"
+      backup_name = "{{ windows_stig_with_rollback_backup_name | trim }}"
       created     = (Get-Date -Format "o")
       hostname    = $env:COMPUTERNAME
       os_version  = (Get-CimInstance Win32_OperatingSystem).Caption
@@ -50,10 +50,16 @@
     src: "{{ windows_stig_with_rollback_backup_dir }}"
     dest: "{{ windows_stig_with_rollback_backup_archive }}"
 
+- name: Verify backup archive exists on target
+  ansible.windows.win_stat:
+    path: "{{ windows_stig_with_rollback_backup_archive }}"
+  register: backup_archive_stat
+  failed_when: not backup_archive_stat.stat.exists
+
 - name: Fetch Windows backup archive to AAP controller for disaster recovery
   ansible.builtin.fetch:
     src: "{{ windows_stig_with_rollback_backup_archive }}"
-    dest: "{{ windows_stig_with_rollback_controller_backup_dir }}/{{ inventory_hostname }}/{{ windows_stig_with_rollback_backup_name }}.zip"
+    dest: "{{ (windows_stig_with_rollback_controller_backup_dir | trim).rstrip('/') }}/{{ inventory_hostname }}/{{ windows_stig_with_rollback_backup_name | trim }}.zip"
     flat: true
   when: windows_stig_with_rollback_fetch_to_controller | bool
   failed_when: false
@@ -64,5 +70,5 @@
       - "✓ Pre-hardening Windows backup created: {{ windows_stig_with_rollback_backup_archive }}"
       - >-
         {% if windows_stig_with_rollback_fetch_to_controller | bool %}
-        ✓ Backup copied to AAP controller: {{ windows_stig_with_rollback_controller_backup_dir }}/{{ inventory_hostname }}/
+        ✓ Backup copied to AAP controller: {{ (windows_stig_with_rollback_controller_backup_dir | trim).rstrip('/') }}/{{ inventory_hostname }}/
         {% endif %}
