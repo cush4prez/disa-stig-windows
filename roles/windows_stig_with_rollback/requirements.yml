@@ -3,4 +3,4 @@ roles:
   - name: windows_2022_stig
     src: https://github.com/ansible-lockdown/Windows-2022-STIG.git
     scm: git
-    version: devel
+    version: main
