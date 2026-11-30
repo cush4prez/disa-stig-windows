@@ -1,6 +1,6 @@
 ---
 # cspell:ignore disa scap stig
-# Phase 1: Pre-hardening validation for Windows Server
+# Phase 1: Pre-hardening validation & DISA SCC installation for Windows Server
 
 - name: Verify target OS is Windows
   ansible.builtin.assert:
@@ -40,17 +40,109 @@
     - "{{ windows_stig_with_rollback_stig_audit_dir }}"
     - "{{ windows_stig_with_rollback_stig_work_dir }}"
 
-- name: Verify DISA SCAP Compliance Checker (SCC) installation
+- name: Check if DISA SCC executable exists at configured path
   ansible.windows.win_stat:
     path: "{{ windows_stig_with_rollback_scc_executable }}"
   register: windows_stig_with_rollback_scc_stat
 
-- name: Warn if DISA SCC is not installed at configured path
+- name: Search for existing DISA SCC installation if not at default path
+  ansible.windows.win_find:
+    paths:
+      - 'C:\Program Files'
+      - 'C:\Program Files (x86)'
+    patterns: 'cscc.exe'
+    recurse: true
+  register: windows_stig_with_rollback_scc_search
+  when: not windows_stig_with_rollback_scc_stat.stat.exists
+
+- name: Update SCC executable path if found elsewhere on host
+  ansible.builtin.set_fact:
+    windows_stig_with_rollback_scc_executable: "{{ (windows_stig_with_rollback_scc_search.files | sort(attribute='lastwritetime') | last).path }}"
+    scc_executable: "{{ (windows_stig_with_rollback_scc_search.files | sort(attribute='lastwritetime') | last).path }}"
+  when:
+    - not windows_stig_with_rollback_scc_stat.stat.exists
+    - windows_stig_with_rollback_scc_search.matched | default(0) > 0
+
+- name: Re-verify DISA SCC executable after search
+  ansible.windows.win_stat:
+    path: "{{ windows_stig_with_rollback_scc_executable }}"
+  register: windows_stig_with_rollback_scc_stat
+
+- name: Install DISA SCAP Compliance Checker (SCC) automatically if missing
+  when:
+    - not windows_stig_with_rollback_scc_stat.stat.exists
+    - windows_stig_with_rollback_auto_install_scc | default(true) | bool
+  block:
+    - name: Download DISA SCC MSI installer from internal URL
+      ansible.windows.win_get_url:
+        url: "{{ windows_stig_with_rollback_scc_installer_url }}"
+        dest: "{{ windows_stig_with_rollback_stig_work_dir }}\\scc_setup.msi"
+        validate_certs: "{{ windows_stig_with_rollback_scc_validate_certs | default(false) }}"
+      when: (windows_stig_with_rollback_scc_installer_url | default('') | trim | length) > 0
+
+    - name: Copy DISA SCC MSI installer from role files directory
+      ansible.windows.win_copy:
+        src: "{{ windows_stig_with_rollback_scc_installer_file }}"
+        dest: "{{ windows_stig_with_rollback_stig_work_dir }}\\scc_setup.msi"
+      when:
+        - (windows_stig_with_rollback_scc_installer_url | default('') | trim | length) == 0
+        - (windows_stig_with_rollback_scc_installer_file | default('') | trim | length) > 0
+
+    - name: Install DISA SCC silently via MSI
+      ansible.windows.win_package:
+        path: "{{ windows_stig_with_rollback_stig_work_dir }}\\scc_setup.msi"
+        arguments: '/qn /norestart'
+        state: present
+
+    - name: Locate newly installed cscc.exe
+      ansible.windows.win_find:
+        paths:
+          - 'C:\Program Files'
+          - 'C:\Program Files (x86)'
+        patterns: 'cscc.exe'
+        recurse: true
+      register: windows_stig_with_rollback_scc_post_install
+
+    - name: Set SCC executable fact to newly installed binary
+      ansible.builtin.set_fact:
+        windows_stig_with_rollback_scc_executable: "{{ (windows_stig_with_rollback_scc_post_install.files | sort(attribute='lastwritetime') | last).path }}"
+        scc_executable: "{{ (windows_stig_with_rollback_scc_post_install.files | sort(attribute='lastwritetime') | last).path }}"
+      when: windows_stig_with_rollback_scc_post_install.matched | default(0) > 0
+
+    - name: Optional - Import updated DISA SCAP Benchmark ZIP stream into SCC
+      when: (windows_stig_with_rollback_scap_benchmark_url | default('') | trim | length) > 0
+      block:
+        - name: Download SCAP Benchmark ZIP
+          ansible.windows.win_get_url:
+            url: "{{ windows_stig_with_rollback_scap_benchmark_url }}"
+            dest: "{{ windows_stig_with_rollback_stig_work_dir }}\\scap_benchmark.zip"
+            validate_certs: "{{ windows_stig_with_rollback_scc_validate_certs | default(false) }}"
+
+        - name: Load SCAP Benchmark content into DISA SCC
+          ansible.windows.win_command: >
+            "{{ windows_stig_with_rollback_scc_executable }}"
+            -isr "{{ windows_stig_with_rollback_stig_work_dir }}\\scap_benchmark.zip"
+          changed_when: true
+
+    - name: Clean up temporary SCC installer files
+      ansible.windows.win_file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ windows_stig_with_rollback_stig_work_dir }}\\scc_setup.msi"
+        - "{{ windows_stig_with_rollback_stig_work_dir }}\\scap_benchmark.zip"
+
+- name: Final check of DISA SCC installation
+  ansible.windows.win_stat:
+    path: "{{ windows_stig_with_rollback_scc_executable }}"
+  register: windows_stig_with_rollback_scc_final_stat
+
+- name: Warn if DISA SCC is still unavailable
   ansible.builtin.debug:
     msg:
       - "⚠️  DISA SCC executable not found at: {{ windows_stig_with_rollback_scc_executable }}"
-      - "Automated XCCDF scanning in Phase 3/5 will be skipped unless SCC is installed."
-  when: not windows_stig_with_rollback_scc_stat.stat.exists
+      - "Provide windows_stig_with_rollback_scc_installer_url or windows_stig_with_rollback_scc_installer_file to install automatically."
+  when: not windows_stig_with_rollback_scc_final_stat.stat.exists
 
 - name: Display hardening plan
   ansible.builtin.debug:
@@ -61,6 +153,7 @@
       - "Target Host        : {{ inventory_hostname }}"
       - "Windows OS         : {{ ansible_distribution | default('Windows Server') }} {{ ansible_distribution_version | default('') }}"
       - "Domain Joined      : {{ windows_stig_with_rollback_domain_info.PartOfDomain }} ({{ windows_stig_with_rollback_domain_info.Domain }})"
+      - "DISA SCC Path      : {{ windows_stig_with_rollback_scc_executable if windows_stig_with_rollback_scc_final_stat.stat.exists else 'Not Installed' }}"
       - "Auto Backup        : {{ 'Enabled' if windows_stig_with_rollback_enable_auto_backup else 'Disabled' }}"
       - "Auto Rollback      : {{ 'Enabled' if windows_stig_with_rollback_auto_rollback_on_failure else 'Disabled' }}"
       - "Backup Location    : {{ windows_stig_with_rollback_backup_root }}\\{{ windows_stig_with_rollback_backup_name }}.zip"
