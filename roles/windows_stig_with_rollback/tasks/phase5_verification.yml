@@ -30,10 +30,50 @@
     path: "{{ windows_stig_with_rollback_scc_executable }}"
   register: windows_stig_with_rollback_win_post_scc_stat
 
-- name: Set default post-hardening score if SCC unavailable
-  ansible.builtin.set_fact:
-    windows_stig_with_rollback_post_score: "{{ windows_stig_with_rollback_baseline_score | default('0.0') }}"
-  when: not windows_stig_with_rollback_win_post_scc_stat.stat.exists or not (windows_stig_with_rollback_apply_remediations | bool)
+- name: Run native Ansible STIG compliance check when DISA SCC is unavailable
+  when: not windows_stig_with_rollback_win_post_scc_stat.stat.exists
+  block:
+    - name: Audit applied native STIG controls via PowerShell
+      ansible.windows.win_shell: |
+        $checks = @()
+
+        # Registry checks
+        $checks += ((Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" -Name SMB1 -ErrorAction SilentlyContinue) -eq 0)
+        $checks += ((Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" -Name RequireSecuritySignature -ErrorAction SilentlyContinue) -eq 1)
+        $checks += ((Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters" -Name RequireSecuritySignature -ErrorAction SilentlyContinue) -eq 1)
+        $checks += ((Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" -Name LmCompatibilityLevel -ErrorAction SilentlyContinue) -eq 5)
+        $checks += ((Get-ItemPropertyValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name EnableLUA -ErrorAction SilentlyContinue) -eq 1)
+        $checks += (-not [string]::IsNullOrWhiteSpace((Get-ItemPropertyValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name legalnoticecaption -ErrorAction SilentlyContinue)))
+        $checks += (-not [string]::IsNullOrWhiteSpace((Get-ItemPropertyValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name legalnoticetext -ErrorAction SilentlyContinue)))
+
+        # Security policy checks (secedit)
+        $tmpInf = "$env:TEMP\stig_audit_check.inf"
+        secedit.exe /export /cfg $tmpInf /quiet
+        $secpol = Get-Content $tmpInf -Raw
+        Remove-Item $tmpInf -Force -ErrorAction SilentlyContinue
+
+        $checks += ($secpol -match "LockoutDuration\s*=\s*15")
+        $checks += ($secpol -match "LockoutBadCount\s*=\s*3")
+        $checks += ($secpol -match "ResetLockoutCount\s*=\s*15")
+        $checks += ($secpol -match "PasswordHistorySize\s*=\s*24")
+        $checks += ($secpol -match "MaximumPasswordAge\s*=\s*60")
+        $checks += ($secpol -match "MinimumPasswordAge\s*=\s*1")
+        $checks += ($secpol -match "MinimumPasswordLength\s*=\s*14")
+        $checks += ($secpol -match "PasswordComplexity\s*=\s*1")
+
+        # Audit policy check
+        $auditOut = auditpol.exe /get /subcategory:"Logon"
+        $checks += (($auditOut -join "`n") -match "Success and Failure")
+
+        $passed = ($checks | Where-Object { $_ -eq $true }).Count
+        $total  = $checks.Count
+        [math]::Round(($passed / $total) * 100, 2)
+      register: windows_stig_with_rollback_native_post_score
+      changed_when: false
+
+    - name: Set post-hardening score from native Ansible audit
+      ansible.builtin.set_fact:
+        windows_stig_with_rollback_post_score: "{{ windows_stig_with_rollback_native_post_score.stdout | trim }}"
 
 - name: Execute post-hardening DISA SCC scan and parse natively
   when:
