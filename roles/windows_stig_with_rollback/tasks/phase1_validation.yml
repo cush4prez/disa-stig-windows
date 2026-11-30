@@ -72,6 +72,8 @@
   when:
     - not windows_stig_with_rollback_scc_stat.stat.exists
     - windows_stig_with_rollback_auto_install_scc | default(true) | bool
+    - (windows_stig_with_rollback_scc_installer_url | default('') | trim | length) > 0 or
+      (windows_stig_with_rollback_scc_installer_file | default('') | trim | length) > 0
   block:
     - name: Download DISA SCC MSI installer from internal URL
       ansible.windows.win_get_url:
@@ -87,6 +89,12 @@
       when:
         - (windows_stig_with_rollback_scc_installer_url | default('') | trim | length) == 0
         - (windows_stig_with_rollback_scc_installer_file | default('') | trim | length) > 0
+
+    - name: Verify SCC installer exists before running MSI
+      ansible.windows.win_stat:
+        path: "{{ windows_stig_with_rollback_stig_work_dir }}\\scc_setup.msi"
+      register: windows_stig_with_rollback_scc_msi_stat
+      failed_when: not windows_stig_with_rollback_scc_msi_stat.stat.exists
 
     - name: Install DISA SCC silently via MSI
       ansible.windows.win_package:
