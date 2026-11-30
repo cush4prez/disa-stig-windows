@@ -43,7 +43,7 @@
 
     - name: Include external Windows STIG remediation role if configured
       ansible.builtin.include_role:
-        name: "{{ windows_stig_with_rollback_remediation_role }}"
+        name: "{{ windows_stig_with_rollback_remediation_role | trim }}"
         apply:
           ignore_errors: true
       when: (windows_stig_with_rollback_remediation_role | default('') | trim | length) > 0
@@ -62,9 +62,10 @@
 
     - name: Save remediation execution log on target
       ansible.windows.win_copy:
-        dest: "{{ windows_stig_with_rollback_stig_work_dir }}/remediation_{{ windows_stig_with_rollback_backup_timestamp }}.log"
+        dest: "{{ (windows_stig_with_rollback_stig_work_dir | trim | regex_replace('[/\\\\]+$', '')) }}\\remediation_{{ windows_stig_with_rollback_backup_timestamp | trim }}.log"
         content: |
           MODE: {% if windows_stig_with_rollback_req_rules | length > 0 %}SELECTIVE{% else %}FULL{% endif %}
-          TIMESTAMP: {{ windows_stig_with_rollback_backup_timestamp }}
+          TIMESTAMP: {{ windows_stig_with_rollback_backup_timestamp | trim }}
           STATUS: COMPLETED
+          ROLE: {{ windows_stig_with_rollback_remediation_role | default('built-in') | trim }}
           NOTE: Executed via 100% Native Ansible Windows modules (win_regedit, win_security_policy, win_user_right, win_audit_policy_system)
