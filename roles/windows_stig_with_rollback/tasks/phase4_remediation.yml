@@ -25,6 +25,11 @@
             {{ raw | map('trim') | reject('equalto', '') | list }}
           {%- endif -%}
 
+    - name: Alias rule filter variables for native remediation tasks
+      ansible.builtin.set_fact:
+        _win_req_rules: "{{ windows_stig_with_rollback_req_rules }}"
+        _win_excl_rules: "{{ windows_stig_with_rollback_excl_rules }}"
+
     - name: Display remediation mode
       ansible.builtin.debug:
         msg:

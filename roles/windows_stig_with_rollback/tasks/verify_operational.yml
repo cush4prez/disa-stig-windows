@@ -22,7 +22,7 @@
 - name: Verify critical Windows services are running
   ansible.windows.win_service_info:
     name: "{{ item }}"
-  loop: "{{ windows_stig_with_rollback_critical_services | default(['WinRM', 'EventLog', 'BFE', 'MpsSvc']) }}"
+  loop: "{{ windows_stig_with_rollback_critical_services | default(['sshd', 'EventLog', 'BFE', 'MpsSvc']) }}"
   register: windows_stig_with_rollback_win_services_check
   failed_when: false
 

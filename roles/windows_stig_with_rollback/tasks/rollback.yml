@@ -18,11 +18,16 @@
 - name: Set backup ZIP path and restore directory
   ansible.builtin.set_fact:
     windows_stig_with_rollback_zip: >-
-      {{ (windows_stig_with_rollback_backup_root | trim | regex_replace('[\\/]+$', '')) }}
-      \{{ windows_stig_with_rollback_backup_name | trim }}.zip
+      {{
+        windows_stig_with_rollback_backup_archive
+        | default((windows_stig_with_rollback_backup_root | trim | regex_replace('[\\/]+$', '')) ~ '\\' ~ (windows_stig_with_rollback_backup_name | trim) ~ '.zip')
+      }}
     windows_stig_with_rollback_extract_dir: >-
-      {{ (windows_stig_with_rollback_backup_root | trim | regex_replace('[\\/]+$', '')) }}
-      \restore_{{ windows_stig_with_rollback_backup_name | trim }}
+      {{
+        (windows_stig_with_rollback_backup_root | trim | regex_replace('[\\/]+$', ''))
+        ~ '\\restore_'
+        ~ (windows_stig_with_rollback_backup_name | trim)
+      }}
 
 - name: Check if backup ZIP exists on Windows host
   ansible.windows.win_stat:
