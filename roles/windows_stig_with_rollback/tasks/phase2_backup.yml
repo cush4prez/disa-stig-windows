@@ -72,3 +72,4 @@
         {% if windows_stig_with_rollback_fetch_to_controller | bool %}
         ✓ Backup copied to AAP controller: {{ (windows_stig_with_rollback_controller_backup_dir | trim).rstrip('/') }}/{{ inventory_hostname }}/
         {% endif %}
+
