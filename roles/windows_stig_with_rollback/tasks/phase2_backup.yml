@@ -1,10 +1,16 @@
 ---
 # Phase 2: Create pre-hardening Windows system backup (Security Policy, Audit Policy, Registry, Firewall, Services)
 
+- name: Sanitize backup root and naming variables
+  ansible.builtin.set_fact:
+    windows_stig_with_rollback_backup_root: '{{ windows_stig_with_rollback_backup_root | trim | regex_replace("[/\\\\]+$", "") }}'
+    windows_stig_with_rollback_backup_timestamp: '{{ windows_stig_with_rollback_backup_timestamp | trim }}'
+    windows_stig_with_rollback_backup_name: '{{ windows_stig_with_rollback_backup_name | trim }}'
+
 - name: Set Windows backup folder path
   ansible.builtin.set_fact:
-    windows_stig_with_rollback_backup_dir: '{{ (windows_stig_with_rollback_backup_root | trim | regex_replace("[/\\\\]+$", "")) }}\backup_{{ windows_stig_with_rollback_backup_timestamp | trim }}'
-    windows_stig_with_rollback_backup_archive: '{{ (windows_stig_with_rollback_backup_root | trim | regex_replace("[/\\\\]+$", "")) }}\{{ windows_stig_with_rollback_backup_name | trim }}.zip'
+    windows_stig_with_rollback_backup_dir: '{{ windows_stig_with_rollback_backup_root }}\backup_{{ windows_stig_with_rollback_backup_timestamp }}'
+    windows_stig_with_rollback_backup_archive: '{{ windows_stig_with_rollback_backup_root }}\{{ windows_stig_with_rollback_backup_name }}.zip'
 
 - name: Create backup directory
   ansible.windows.win_file:
@@ -38,7 +44,7 @@
 
     # 6. Metadata
     @{
-      backup_name = "{{ windows_stig_with_rollback_backup_name | trim }}"
+      backup_name = "{{ windows_stig_with_rollback_backup_name }}"
       created     = (Get-Date -Format "o")
       hostname    = $env:COMPUTERNAME
       os_version  = (Get-CimInstance Win32_OperatingSystem).Caption
@@ -59,7 +65,7 @@
 - name: Fetch Windows backup archive to AAP controller for disaster recovery
   ansible.builtin.fetch:
     src: "{{ windows_stig_with_rollback_backup_archive }}"
-    dest: "{{ (windows_stig_with_rollback_controller_backup_dir | trim).rstrip('/') }}/{{ inventory_hostname }}/{{ windows_stig_with_rollback_backup_name | trim }}.zip"
+    dest: "{{ (windows_stig_with_rollback_controller_backup_dir | trim).rstrip('/') }}/{{ inventory_hostname }}/{{ windows_stig_with_rollback_backup_name }}.zip"
     flat: true
   when: windows_stig_with_rollback_fetch_to_controller | bool
   failed_when: false
