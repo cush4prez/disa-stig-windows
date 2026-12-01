@@ -154,3 +154,12 @@
   when:
     - (_win_req_rules | length == 0) or ('V-254275' in _win_req_rules) or ('WN22-AU-000070' in _win_req_rules)
     - ('V-254275' not in _win_excl_rules) and ('WN22-AU-000070' not in _win_excl_rules)
+
+- name: "[V-254266 / WN22-AU-000010] Audit User Account Management Success and Failure"
+  ansible.windows.win_audit_policy_system:
+    subcategory: User Account Management
+    audit_type: success, failure
+  when:
+    - (_win_req_rules | length == 0) or ('V-254266' in _win_req_rules) or ('WN22-AU-000010' in _win_req_rules)
+    - ('V-254266' not in _win_excl_rules) and ('WN22-AU-000010' not in _win_excl_rules)
+
