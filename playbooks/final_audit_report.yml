@@ -251,6 +251,7 @@
                                  SYSTEM OPERATIONAL STATUS
           -------------------------------------------------------------------------
           Status                 : {% if system_is_operable %}✅ OPERATIONAL{% else %}❌ CRITICAL FAILURES DETECTED{% endif %}
+
           {% if operational_failures | length > 0 %}
           Failures               :
           {% for failure in operational_failures %}
@@ -264,9 +265,9 @@
           Compliance Score       : {{ compliance_score_val }}% ({{ compliance_level }})
           Production Ready       : {% if production_ready %}✅ YES{% else %}❌ NO{% endif %}
 
-          Total Checked          : {{ failures_data.pass_count + failures_data.fail_count }}
-          Rules Passed           : {{ failures_data.pass_count }}
-          Rules Failed           : {{ failures_data.fail_count }}
+          Total Checked          : {{ (failures_data.pass_count | int) + (failures_data.fail_count | int) }}
+          Rules Passed           : {{ failures_data.pass_count | int }}
+          Rules Failed           : {{ failures_data.fail_count | int }}
 
           -------------------------------------------------------------------------
                                FAILURE BREAKDOWN BY SEVERITY

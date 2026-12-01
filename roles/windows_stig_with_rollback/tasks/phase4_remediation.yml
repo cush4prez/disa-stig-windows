@@ -1,9 +1,10 @@
 ---
 # Phase 4: Apply Windows Server DISA STIG Remediations (100% Native Ansible)
 # Supports:
-#   1. Built-in native Windows STIG remediation tasks (tasks/remediate_windows_stig.yml)
-#   2. Optional external remediation role (e.g., ansible-lockdown Windows-2022-STIG / Windows-2025-STIG)
+#   1. Optional external remediation role (e.g., ansible-lockdown Windows-2022-STIG / Windows-2025-STIG)
+#   2. Built-in native Windows STIG remediation tasks (tasks/remediate_windows_stig.yml)
 #   3. Selective rule filtering & exclusions
+#   4. Automatic reboot when changes require a restart before post-hardening verification
 
 - name: Apply Windows STIG hardening
   when: windows_stig_with_rollback_apply_remediations | bool
@@ -53,12 +54,17 @@
         file: remediate_windows_stig.yml
         apply:
           ignore_errors: true
-      when: (windows_stig_with_rollback_remediation_role | default('') | trim | length) == 0
 
     - name: Force Group Policy refresh after remediation
       ansible.windows.win_command: gpupdate /force
       changed_when: true
       failed_when: false
+
+    - name: Reboot Windows host if required for STIG policies to take effect
+      ansible.windows.win_reboot:
+        reboot_timeout: 600
+        post_reboot_delay: 15
+      when: windows_stig_with_rollback_reboot_after_remediation | default(true) | bool
 
     - name: Save remediation execution log on target
       ansible.windows.win_copy:
