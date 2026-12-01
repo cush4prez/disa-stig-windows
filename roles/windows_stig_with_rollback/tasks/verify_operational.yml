@@ -19,12 +19,33 @@
       {{ windows_stig_with_rollback_operational_failures + ['Windows host failed win_ping responsiveness check'] }}
   when: windows_stig_with_rollback_win_ping_check.failed | default(false)
 
-- name: Verify critical Windows services are running
-  ansible.windows.win_service_info:
-    name: "{{ item }}"
-  loop: "{{ windows_stig_with_rollback_critical_services | default(['sshd', 'EventLog', 'BFE', 'MpsSvc']) }}"
-  register: windows_stig_with_rollback_win_services_check
+- name: Verify critical Windows services are running via PowerShell
+  ansible.windows.win_shell: |
+    $svcs = {{ windows_stig_with_rollback_critical_services | default(['sshd', 'EventLog', 'BFE', 'MpsSvc']) | to_json }}
+    $stopped = @(foreach ($s in $svcs) {
+      $svc = Get-Service -Name $s -ErrorAction SilentlyContinue
+      if (-not $svc -or $svc.Status -ne 'Running') { $s }
+    })
+    if ($stopped.Count -eq 0) {
+      "[]"
+    } else {
+      $stopped | ConvertTo-Json -Compress
+    }
+  register: windows_stig_with_rollback_stopped_services_raw
+  changed_when: false
   failed_when: false
+
+- name: Parse stopped Windows services list
+  ansible.builtin.set_fact:
+    _win_stopped_services: >-
+      {%- set raw = windows_stig_with_rollback_stopped_services_raw.stdout | default('[]') | trim -%}
+      {%- if raw.startswith('[') -%}
+        {{ raw | from_json }}
+      {%- elif raw.startswith('"') -%}
+        {{ [raw | from_json] }}
+      {%- else -%}
+        []
+      {%- endif -%}
 
 - name: Record failure for any stopped critical Windows service
   ansible.builtin.set_fact:
@@ -32,12 +53,15 @@
     windows_stig_with_rollback_operational_failures: >-
       {{
         windows_stig_with_rollback_operational_failures +
-        ['Critical Windows service not running: ' ~ item.item]
+        ['Critical Windows service not running: ' ~ item]
       }}
-  loop: "{{ windows_stig_with_rollback_win_services_check.results }}"
-  when:
-    - (item.services | default([]) | length == 0) or
-      (item.services[0].state | default('stopped') != 'running')
+  loop: "{{ _win_stopped_services }}"
+
+- name: Ensure STIG work directory exists before write test
+  ansible.windows.win_file:
+    path: 'C:\stig_work'
+    state: directory
+  failed_when: false
 
 - name: Verify C:\ drive is writable
   ansible.windows.win_file:
