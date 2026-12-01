@@ -6,7 +6,6 @@
 - name: Full Windows Server 2022 DISA STIG Compliance Audit (Check Mode)
   hosts: all
   gather_facts: true
-  check_mode: true
 
   vars:
     # Enable all categories for complete visibility across all 220+ controls
@@ -18,8 +17,10 @@
 
   tasks:
     - name: Run operational health check first
-      ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/windows_stig_with_rollback/tasks/verify_operational.yml"
-      check_mode: false
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../roles/windows_stig_with_rollback/tasks/verify_operational.yml"
+        apply:
+          check_mode: false
 
     - name: Fail early if system is inoperable
       ansible.builtin.fail:
@@ -29,3 +30,5 @@
     - name: Evaluate all Windows Server 2022 DISA STIG controls (Read-Only Dry Run)
       ansible.builtin.include_role:
         name: windows_2022_stig
+        apply:
+          check_mode: true
