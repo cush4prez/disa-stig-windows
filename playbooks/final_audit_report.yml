@@ -1,7 +1,6 @@
 ---
 # Final Windows Server STIG Audit Report (100% Native Ansible - Zero Python Scripts)
-# Runs system operational verification and detailed compliance audit using DISA SCC / Evaluate-STIG XCCDF XML
-# Shows compliance score and failed controls by category (CAT I, II, III)
+# Uses DISA SCC XCCDF XML when installed, or falls back to native PowerShell STIG auditing when SCC is absent.
 
 - name: Windows Server DISA STIG Final Audit Report
   hosts: all
@@ -27,7 +26,7 @@
         operational_failures: "{{ windows_stig_with_rollback_operational_failures | default([]) }}"
 
     #########################################################################
-    # PHASE 2: COMPLIANCE AUDIT (DISA SCC)
+    # PHASE 2: COMPLIANCE AUDIT (DISA SCC OR NATIVE POWERSHELL FALLBACK)
     #########################################################################
 
     - name: Create STIG directories
@@ -47,64 +46,174 @@
         path: "{{ scc_executable }}"
       register: scc_stat
 
-    - name: Fail if DISA SCC is not installed
-      ansible.builtin.fail:
-        msg: "DISA SCC not found at {{ scc_executable }}. Install SCC or update scc_executable path."
-      when: not scc_stat.stat.exists
-
+    # --- BRANCH A: DISA SCC IS INSTALLED ---
     - name: Run comprehensive Windows STIG audit via DISA SCC
-      ansible.windows.win_command: >
-        "{{ scc_executable }}"
-        -u "{{ stig_audit_dir }}\scc_{{ audit_timestamp }}"
-        -p "{{ stig_profile_id }}"
-        -q
-      register: audit_scan
-      failed_when: false
-      changed_when: false
+      when: scc_stat.stat.exists
+      block:
+        - name: Execute DISA SCC scan
+          ansible.windows.win_command: >
+            "{{ scc_executable }}"
+            -u "{{ stig_audit_dir }}\scc_{{ audit_timestamp }}"
+            -p "{{ stig_profile_id }}"
+            -q
+          register: audit_scan
+          failed_when: false
+          changed_when: false
 
-    - name: Locate generated XCCDF XML results file
-      ansible.windows.win_find:
-        paths: "{{ stig_audit_dir }}\\scc_{{ audit_timestamp }}"
-        patterns: "*XCCDF*.xml"
-        recurse: true
-      register: found_xccdf_xml
+        - name: Locate generated XCCDF XML results file
+          ansible.windows.win_find:
+            paths: "{{ stig_audit_dir }}\\scc_{{ audit_timestamp }}"
+            patterns: "*XCCDF*.xml"
+            recurse: true
+          register: found_xccdf_xml
 
-    - name: Fail if audit did not generate XCCDF results XML
-      ansible.builtin.fail:
-        msg: "DISA SCC audit failed to generate XCCDF results XML under {{ stig_audit_dir }}\\scc_{{ audit_timestamp }}"
-      when: found_xccdf_xml.matched == 0
+        - name: Fail if audit did not generate XCCDF results XML
+          ansible.builtin.fail:
+            msg: "DISA SCC audit failed to generate XCCDF results XML under {{ stig_audit_dir }}\\scc_{{ audit_timestamp }}"
+          when: found_xccdf_xml.matched == 0
 
-    - name: Fetch XCCDF XML to controller for native parsing
-      ansible.builtin.fetch:
-        src: "{{ (found_xccdf_xml.files | sort(attribute='lastwritetime') | last).path }}"
-        dest: "/tmp/win_final_audit_{{ inventory_hostname }}_{{ audit_timestamp }}.xml"
-        flat: true
+        - name: Fetch XCCDF XML to controller for native parsing
+          ansible.builtin.fetch:
+            src: "{{ (found_xccdf_xml.files | sort(attribute='lastwritetime') | last).path }}"
+            dest: "/tmp/win_final_audit_{{ inventory_hostname }}_{{ audit_timestamp }}.xml"
+            flat: true
+
+        - name: Parse compliance score with native Ansible
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/windows_stig_with_rollback/tasks/parse_oscap_score.yml"
+          vars:
+            oscap_xml_file: "/tmp/win_final_audit_{{ inventory_hostname }}_{{ audit_timestamp }}.xml"
+
+        - name: Parse failures by category with native Ansible
+          ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/windows_stig_with_rollback/tasks/parse_oscap_failures.yml"
+          vars:
+            oscap_xml_file: "/tmp/win_final_audit_{{ inventory_hostname }}_{{ audit_timestamp }}.xml"
+
+        - name: Clean up temporary controller XML file
+          ansible.builtin.file:
+            path: "/tmp/win_final_audit_{{ inventory_hostname }}_{{ audit_timestamp }}.xml"
+            state: absent
+          delegate_to: localhost
+          become: false
+
+        - name: Map native parsed facts to report variables
+          ansible.builtin.set_fact:
+            compliance_score_val: "{{ windows_stig_with_rollback_oscap_compliance_score | default('0.0') }}"
+            failures_data: "{{ windows_stig_with_rollback_oscap_failures }}"
+
+    # --- BRANCH B: DISA SCC IS NOT INSTALLED (NATIVE POWERSHELL AUDIT) ---
+    - name: Run native PowerShell Windows STIG audit when DISA SCC is unavailable
+      when: not scc_stat.stat.exists
+      block:
+        - name: Evaluate Windows Server 2022 STIG controls via PowerShell
+          ansible.windows.win_shell: |
+            $ErrorActionPreference = "SilentlyContinue"
+            $results = @()
+
+            function Add-Check {
+              param([string]$StigId, [string]$RuleId, [string]$Cat, [string]$Title, [bool]$Passed)
+              $script:results += [PSCustomObject]@{
+                stig_id = $StigId
+                id      = $RuleId
+                cat     = $Cat
+                title   = $Title
+                passed  = $Passed
+              }
+            }
+
+            # Export local security policy once
+            $tmpInf = "$env:TEMP\final_stig_audit_$([guid]::NewGuid().ToString('N')).inf"
+            secedit.exe /export /cfg $tmpInf /quiet
+            $secpol = Get-Content $tmpInf -Raw
+            Remove-Item $tmpInf -Force -ErrorAction SilentlyContinue
+
+            # CAT I Controls
+            $smb1 = Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" -Name SMB1
+            Add-Check "V-254338" "WN22-CC-000180" "CAT1" "SMBv1 protocol must be disabled on the SMB server" ($smb1 -eq 0)
+
+            $lmCompat = Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" -Name LmCompatibilityLevel
+            Add-Check "V-254454" "WN22-SO-000240" "CAT1" "LAN Manager authentication level must be set to Send NTLMv2 response only. Refuse LM and NTLM" ($lmCompat -eq 5)
+
+            $noLmHash = Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" -Name NoLMHash
+            Add-Check "V-254453" "WN22-SO-000230" "CAT1" "Systems must at least attempt to disable LM hash storage" ($noLmHash -eq 1)
+
+            $anonSam = Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" -Name RestrictAnonymousSAM
+            Add-Check "V-254448" "WN22-SO-000180" "CAT1" "Anonymous enumeration of SAM accounts must not be allowed" ($anonSam -eq 1)
+
+            # CAT II Controls - Account & Password Policy
+            Add-Check "V-254239" "WN22-AC-000010" "CAT2" "Account lockout duration must be configured to 15 minutes or greater" ($secpol -match "LockoutDuration\s*=\s*(1[5-9]|[2-9]\d|\d{3,})")
+            Add-Check "V-254240" "WN22-AC-000020" "CAT2" "Account lockout threshold must be configured to 3 or fewer invalid logon attempts" ($secpol -match "LockoutBadCount\s*=\s*[1-3]\b")
+            Add-Check "V-254241" "WN22-AC-000030" "CAT2" "Reset account lockout counter must be configured to 15 minutes or greater" ($secpol -match "ResetLockoutCount\s*=\s*(1[5-9]|[2-9]\d|\d{3,})")
+            Add-Check "V-254242" "WN22-AC-000040" "CAT2" "Password history must be configured to 24 passwords remembered" ($secpol -match "PasswordHistorySize\s*=\s*(2[4-9]|[3-9]\d|\d{3,})")
+            Add-Check "V-254243" "WN22-AC-000050" "CAT2" "Maximum password age must be configured to 60 days or less" ($secpol -match "MaximumPasswordAge\s*=\s*([1-9]|[1-5]\d|60)\b")
+            Add-Check "V-254244" "WN22-AC-000060" "CAT2" "Minimum password age must be configured to at least 1 day" ($secpol -match "MinimumPasswordAge\s*=\s*[1-9]\d*")
+            Add-Check "V-254245" "WN22-AC-000070" "CAT2" "Minimum password length must be configured to at least 14 characters" ($secpol -match "MinimumPasswordLength\s*=\s*(1[4-9]|[2-9]\d|\d{3,})")
+            Add-Check "V-254246" "WN22-AC-000080" "CAT2" "Password must meet complexity requirements" ($secpol -match "PasswordComplexity\s*=\s*1")
+
+            # CAT II Controls - Security Options & UAC
+            $srvSign = Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" -Name RequireSecuritySignature
+            Add-Check "V-254443" "WN22-SO-000130" "CAT2" "Microsoft network server: Digitally sign communications (always) must be enabled" ($srvSign -eq 1)
+
+            $cliSign = Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters" -Name RequireSecuritySignature
+            Add-Check "V-254444" "WN22-SO-000110" "CAT2" "Microsoft network client: Digitally sign communications (always) must be enabled" ($cliSign -eq 1)
+
+            $uacLua = Get-ItemPropertyValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name EnableLUA
+            Add-Check "V-254471" "WN22-SO-000330" "CAT2" "User Account Control: Run all administrators in Admin Approval Mode must be enabled" ($uacLua -eq 1)
+
+            $bannerCap = Get-ItemPropertyValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name legalnoticecaption
+            Add-Check "V-254434" "WN22-SO-000070" "CAT2" "Interactive logon: Message title for users attempting to log on must be configured" (-not [string]::IsNullOrWhiteSpace($bannerCap))
+
+            $bannerTxt = Get-ItemPropertyValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name legalnoticetext
+            Add-Check "V-254433" "WN22-SO-000060" "CAT2" "Interactive logon: Message text for users attempting to log on must be configured" (-not [string]::IsNullOrWhiteSpace($bannerTxt))
+
+            $ldapSign = Get-ItemPropertyValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LDAP" -Name LDAPClientIntegrity
+            Add-Check "V-254457" "WN22-SO-000260" "CAT2" "Network security: LDAP client signing requirements must be configured to Negotiate signing or higher" ($ldapSign -ge 1)
+
+            # CAT II Controls - Audit Policy
+            $auditLogon = (auditpol.exe /get /subcategory:"Logon") -join "`n"
+            Add-Check "V-254275" "WN22-AU-000070" "CAT2" "Audit Logon must be configured to Success and Failure" ($auditLogon -match "Success and Failure")
+
+            $auditAcctMgmt = (auditpol.exe /get /subcategory:"User Account Management") -join "`n"
+            Add-Check "V-254266" "WN22-AU-000010" "CAT2" "Audit User Account Management must be configured to Success and Failure" ($auditAcctMgmt -match "Success and Failure")
+
+            # CAT III Controls
+            $inactivity = Get-ItemPropertyValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name InactivityTimeoutSecs
+            Add-Check "V-254432" "WN22-SO-000050" "CAT3" "Interactive logon: Machine inactivity limit must be configured to 900 seconds or less" ($inactivity -gt 0 -and $inactivity -le 900)
+
+            $passCount = ($results | Where-Object { $_.passed -eq $true }).Count
+            $failList  = $results | Where-Object { $_.passed -eq $false }
+            $failCount = $failList.Count
+            $total     = $results.Count
+            $score     = if ($total -gt 0) { [math]::Round(($passCount / $total) * 100, 2) } else { 0.0 }
+
+            $payload = [PSCustomObject]@{
+              score      = $score
+              pass_count = $passCount
+              fail_count = $failCount
+              cat1       = @($failList | Where-Object { $_.cat -eq "CAT1" } | Select-Object stig_id, id, title)
+              cat2       = @($failList | Where-Object { $_.cat -eq "CAT2" } | Select-Object stig_id, id, title)
+              cat3       = @($failList | Where-Object { $_.cat -eq "CAT3" } | Select-Object stig_id, id, title)
+            }
+            $payload | ConvertTo-Json -Depth 4 -Compress
+          register: native_audit_raw
+          changed_when: false
+
+        - name: Parse native PowerShell audit JSON into report variables
+          ansible.builtin.set_fact:
+            _native_audit_parsed: "{{ native_audit_raw.stdout | from_json }}"
+
+        - name: Map native PowerShell audit facts to report variables
+          ansible.builtin.set_fact:
+            compliance_score_val: "{{ _native_audit_parsed.score }}"
+            failures_data:
+              pass_count: "{{ _native_audit_parsed.pass_count | int }}"
+              fail_count: "{{ _native_audit_parsed.fail_count | int }}"
+              cat1: "{{ _native_audit_parsed.cat1 | default([]) }}"
+              cat2: "{{ _native_audit_parsed.cat2 | default([]) }}"
+              cat3: "{{ _native_audit_parsed.cat3 | default([]) }}"
 
     #########################################################################
-    # PHASE 3: PARSE RESULTS & COMPLIANCE SCORE (100% NATIVE ANSIBLE)
+    # PHASE 3: ASSESS COMPLIANCE & PRODUCTION READINESS
     #########################################################################
-
-    - name: Parse compliance score with native Ansible
-      ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/windows_stig_with_rollback/tasks/parse_oscap_score.yml"
-      vars:
-        oscap_xml_file: "/tmp/win_final_audit_{{ inventory_hostname }}_{{ audit_timestamp }}.xml"
-
-    - name: Parse failures by category with native Ansible
-      ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/windows_stig_with_rollback/tasks/parse_oscap_failures.yml"
-      vars:
-        oscap_xml_file: "/tmp/win_final_audit_{{ inventory_hostname }}_{{ audit_timestamp }}.xml"
-
-    - name: Clean up temporary controller XML file
-      ansible.builtin.file:
-        path: "/tmp/win_final_audit_{{ inventory_hostname }}_{{ audit_timestamp }}.xml"
-        state: absent
-      delegate_to: localhost
-      become: false
-
-    - name: Map native parsed facts to report variables
-      ansible.builtin.set_fact:
-        compliance_score_val: "{{ windows_stig_with_rollback_oscap_compliance_score | default('0.0') }}"
-        failures_data: "{{ windows_stig_with_rollback_oscap_failures }}"
 
     - name: Assess compliance level
       ansible.builtin.set_fact:
@@ -134,6 +243,7 @@
           =========================================================================
                     WINDOWS DISA STIG FINAL AUDIT REPORT: {{ inventory_hostname }}
           =========================================================================
+          Audit Engine           : {{ 'DISA SCAP Compliance Checker (SCC)' if scc_stat.stat.exists else 'Native PowerShell STIG Auditor (SCC Fallback)' }}
           Windows OS             : {{ ansible_distribution | default('Windows Server') }} ({{ ansible_distribution_version | default('') }})
           Audit Date             : {{ ansible_date_time.iso8601 }}
 
