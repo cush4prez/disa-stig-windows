@@ -1,0 +1,31 @@
+---
+# Full 220+ Control Windows Server 2022 DISA STIG Audit (100% Read-Only Check Mode)
+# Uses ansible-lockdown/Windows-2022-STIG in check_mode to evaluate every CAT I, II, and III rule
+# without DISA SCC or manual PowerShell rule maintenance.
+
+- name: Full Windows Server 2022 DISA STIG Compliance Audit (Check Mode)
+  hosts: all
+  gather_facts: true
+  check_mode: true
+
+  vars:
+    # Enable all categories for complete visibility across all 220+ controls
+    win22stig_cat1: true
+    win22stig_cat2: true
+    win22stig_cat3: true
+    # Set to true if you want disruptive rules (e.g., FIPS, credential guard) included in the audit score
+    win22stig_disruptive: false
+
+  tasks:
+    - name: Run operational health check first
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/windows_stig_with_rollback/tasks/verify_operational.yml"
+      check_mode: false
+
+    - name: Fail early if system is inoperable
+      ansible.builtin.fail:
+        msg: "Operational checks failed: {{ windows_stig_with_rollback_operational_failures | join(', ') }}"
+      when: not (windows_stig_with_rollback_system_is_operable | default(true) | bool)
+
+    - name: Evaluate all Windows Server 2022 DISA STIG controls (Read-Only Dry Run)
+      ansible.builtin.include_role:
+        name: windows_2022_stig

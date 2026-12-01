@@ -47,3 +47,8 @@ windows_stig_with_rollback_critical_services:
 # Reboot handling
 windows_stig_with_rollback_auto_reboot: false
 windows_stig_with_rollback_reboot_timeout: 600
+
+win22stig_cat1: true
+win22stig_cat2: true
+win22stig_cat3: true
+win22stig_disruptive: false   # Keep false for safe demo/prod runs; set true only after testing
