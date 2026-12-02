@@ -1,19 +1,21 @@
 ---
-# Full 220+ Control Windows Server 2022 DISA STIG Audit (100% Read-Only Check Mode)
-# Uses ansible-lockdown/Windows-2022-STIG in check_mode to evaluate every CAT I, II, and III rule
-# without DISA SCC or manual PowerShell rule maintenance.
-
-- name: Full Windows Server 2022 DISA STIG Compliance Audit (Check Mode)
+- name: OS-Agnostic Windows Server DISA STIG Compliance Audit (Check Mode)
   hosts: all
   gather_facts: true
 
   vars:
-    # Enable all categories for complete visibility across all 220+ controls
+    win2019stig_cat1: true
+    win2019stig_cat2: true
+    win2019stig_cat3: true
+    win2019stig_disruptive: false
     win22stig_cat1: true
     win22stig_cat2: true
     win22stig_cat3: true
-    # Set to true if you want disruptive rules (e.g., FIPS, credential guard) included in the audit score
     win22stig_disruptive: false
+    win25stig_cat1: true
+    win25stig_cat2: true
+    win25stig_cat3: true
+    win25stig_disruptive: false
 
   tasks:
     - name: Run operational health check first
@@ -27,8 +29,22 @@
         msg: "Operational checks failed: {{ windows_stig_with_rollback_operational_failures | join(', ') }}"
       when: not (windows_stig_with_rollback_system_is_operable | default(true) | bool)
 
-    - name: Evaluate all Windows Server 2022 DISA STIG controls (Read-Only Dry Run)
+    - name: Resolve matching Windows STIG catalog role
+      ansible.builtin.set_fact:
+        _audit_stig_role: >-
+          {%- if '2025' in (ansible_distribution | default('')) or (ansible_kernel is version('10.0.26100', '>=')) -%}
+            windows_2025_stig
+          {%- elif '2022' in (ansible_distribution | default('')) or (ansible_kernel is version('10.0.20348', '>=')) -%}
+            windows_2022_stig
+          {%- elif '2019' in (ansible_distribution | default('')) or (ansible_kernel is version('10.0.17763', '>=')) -%}
+            windows_2019_stig
+          {%- else -%}
+            {{ '' }}
+          {%- endif -%}
+
+    - name: Evaluate all Windows Server DISA STIG controls (Read-Only Dry Run)
       ansible.builtin.include_role:
-        name: windows_2022_stig
+        name: "{{ _audit_stig_role | trim }}"
         apply:
           check_mode: true
+      when: (_audit_stig_role | trim | length) > 0

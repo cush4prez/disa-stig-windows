@@ -1,10 +1,11 @@
 ---
-# Phase 4: Apply Windows Server DISA STIG Remediations (100% Native Ansible)
+# Phase 4: Apply Windows Server DISA STIG Remediations (100% Native Ansible, OS-Agnostic)
 # Supports:
-#   1. Optional external remediation role (e.g., ansible-lockdown Windows-2022-STIG / Windows-2025-STIG)
+#   1. Automatic OS detection for external remediation roles (Windows Server 2019, 2022, 2025)
+#      when windows_stig_with_rollback_remediation_role is set to 'auto' (or empty)
 #   2. Built-in native Windows STIG remediation tasks (tasks/remediate_windows_stig.yml)
 #   3. Selective rule filtering & exclusions
-#   4. Automatic reboot when changes require a restart before post-hardening verification
+#   4. Automatic post-remediation reboot before verification
 
 - name: Apply Windows STIG hardening
   when: windows_stig_with_rollback_apply_remediations | bool
@@ -31,23 +32,43 @@
         _win_req_rules: "{{ windows_stig_with_rollback_req_rules }}"
         _win_excl_rules: "{{ windows_stig_with_rollback_excl_rules }}"
 
-    - name: Display remediation mode
+    - name: Auto-detect external Windows STIG remediation role by OS version
+      ansible.builtin.set_fact:
+        _resolved_remediation_role: >-
+          {%- set explicit = windows_stig_with_rollback_remediation_role | default('auto') | trim -%}
+          {%- if explicit | lower == 'none' -%}
+            {{ '' }}
+          {%- elif explicit not in ['', 'auto'] -%}
+            {{ explicit }}
+          {%- elif '2025' in (ansible_distribution | default('')) or (ansible_kernel is version('10.0.26100', '>=')) -%}
+            windows_2025_stig
+          {%- elif '2022' in (ansible_distribution | default('')) or (ansible_kernel is version('10.0.20348', '>=')) -%}
+            windows_2022_stig
+          {%- elif '2019' in (ansible_distribution | default('')) or (ansible_kernel is version('10.0.17763', '>=')) -%}
+            windows_2019_stig
+          {%- else -%}
+            {{ '' }}
+          {%- endif -%}
+
+    - name: Display remediation mode and resolved STIG role
       ansible.builtin.debug:
         msg:
           - "========================================================================="
           - "{% if windows_stig_with_rollback_req_rules | length > 0 %}SELECTIVE WINDOWS STIG REMEDIATION{% else %}FULL WINDOWS STIG REMEDIATION{% endif %}"
           - "========================================================================="
+          - "Detected Windows OS : {{ ansible_distribution | default('Windows Server') }} ({{ ansible_kernel | default('unknown') }})"
+          - "External STIG Role  : {{ _resolved_remediation_role if (_resolved_remediation_role | trim | length) > 0 else 'Built-in native controls only' }}"
           - >-
             {{ 'Applying ' ~ (windows_stig_with_rollback_req_rules | length) ~ ' selected rules'
               if (windows_stig_with_rollback_req_rules | length > 0) else 'Applying full Windows Server STIG controls' }}
           - "========================================================================="
 
-    - name: Include external Windows STIG remediation role if configured
+    - name: Include external Windows STIG remediation role if matched
       ansible.builtin.include_role:
-        name: "{{ windows_stig_with_rollback_remediation_role | trim }}"
+        name: "{{ _resolved_remediation_role | trim }}"
         apply:
           ignore_errors: true
-      when: (windows_stig_with_rollback_remediation_role | default('') | trim | length) > 0
+      when: (_resolved_remediation_role | trim | length) > 0
 
     - name: Include built-in native Windows STIG remediation tasks
       ansible.builtin.include_tasks:
@@ -62,7 +83,7 @@
 
     - name: Reboot Windows host if required for STIG policies to take effect
       ansible.windows.win_reboot:
-        reboot_timeout: 600
+        reboot_timeout: "{{ windows_stig_with_rollback_reboot_timeout | default(600) | int }}"
         post_reboot_delay: 15
       when: windows_stig_with_rollback_reboot_after_remediation | default(true) | bool
 
@@ -73,5 +94,6 @@
           MODE: {% if windows_stig_with_rollback_req_rules | length > 0 %}SELECTIVE{% else %}FULL{% endif %}
           TIMESTAMP: {{ windows_stig_with_rollback_backup_timestamp | trim }}
           STATUS: COMPLETED
-          ROLE: {{ windows_stig_with_rollback_remediation_role | default('built-in') | trim }}
+          OS: {{ ansible_distribution | default('Windows Server') }} ({{ ansible_kernel | default('unknown') }})
+          ROLE: {{ _resolved_remediation_role if (_resolved_remediation_role | trim | length) > 0 else 'built-in' }}
           NOTE: Executed via 100% Native Ansible Windows modules (win_regedit, win_security_policy, win_user_right, win_audit_policy_system)

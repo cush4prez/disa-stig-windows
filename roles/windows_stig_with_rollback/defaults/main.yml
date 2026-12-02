@@ -31,24 +31,23 @@ windows_stig_with_rollback_controller_backup_dir: "/var/lib/awx/projects/stig_ba
 windows_stig_with_rollback_scc_executable: 'C:\Program Files\SCAP Compliance Checker 5.9\cscc.exe'
 windows_stig_with_rollback_stig_profile_id: "MAC-1_Classified"
 
-# Optional external Windows STIG remediation role or task file
-# (e.g., ansible-lockdown Windows-2022-STIG / Windows-2025-STIG or custom task list)
-windows_stig_with_rollback_remediation_role: ""
+# External Windows STIG remediation role ('auto', 'windows_2025_stig', 'windows_2022_stig', 'windows_2019_stig', or 'none')
+windows_stig_with_rollback_remediation_role: "auto"
 windows_stig_with_rollback_remediation_tasks_file: ""
 
 # Critical Windows services that must remain running after hardening
 windows_stig_with_rollback_critical_services:
-  - WinRM
-  - Netlogon
+  - sshd
   - EventLog
   - BFE
   - MpsSvc
 
-# Reboot handling
-windows_stig_with_rollback_auto_reboot: false
+# Reboot handling (aligned with phase4_remediation.yml and AAP survey)
+windows_stig_with_rollback_reboot_after_remediation: true
 windows_stig_with_rollback_reboot_timeout: 600
 
+# External Windows-2022-STIG category toggles
 win22stig_cat1: true
 win22stig_cat2: true
 win22stig_cat3: true
-win22stig_disruptive: false   # Keep false for safe demo/prod runs; set true only after testing
+win22stig_disruptive: false
