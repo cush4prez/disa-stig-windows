@@ -1,11 +1,29 @@
 ---
 - name: Apply Windows Server DISA STIG Hardening with Rollback Protection
   hosts: all
-  gather_facts: true
+  gather_facts: false
 
   tasks:
     - name: Execute Windows STIG hardening with ServiceNow failure reporting
       block:
+        - name: Verify Windows target is reachable over WinRM
+          ansible.builtin.wait_for:
+            host: "{{ ansible_host | default(inventory_hostname) }}"
+            port: "{{ ansible_port | default(5986) }}"
+            timeout: 15
+            state: started
+          delegate_to: localhost
+
+        - name: Gather facts from Windows target
+          ansible.builtin.setup:
+          register: _win_setup
+          ignore_unreachable: true
+
+        - name: Fail if target became unreachable during fact gathering
+          ansible.builtin.fail:
+            msg: "{{ _win_setup.msg | default('Host unreachable during WinRM fact gathering') }}"
+          when: _win_setup.unreachable | default(false)
+
         - name: Convert survey inputs to role variables (AAP 2.7)
           ansible.builtin.set_fact:
             windows_stig_with_rollback_stig_rules_to_apply: >-
@@ -22,6 +40,7 @@
         - name: Publish failure details to ServiceNow workflow artifacts
           when: (ansible_snow_ticket_number | default('') | trim | length) > 0
           ansible.builtin.set_stats:
+            per_host: false
             data:
               ansible_snow_work_notes: >-
                 AAP Windows Server DISA STIG Playbook Failed on host '{{ inventory_hostname }}'.
