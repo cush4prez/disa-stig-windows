@@ -12,7 +12,6 @@
         | default(ansible_play_name)))
       }}
     _is_windows_target: "{{ (ansible_connection | default('ssh') | lower) in ['winrm', 'psrp'] }}"
-    _target_port: "{{ ansible_port | default(5986 if _is_windows_target else 22) }}"
 
   tasks:
     - name: Execute role workload with ServiceNow failure reporting
@@ -21,15 +20,12 @@
           ansible.builtin.assert:
             that:
               - (target_role_name | default('') | trim | length) > 0
-            fail_msg: "Set 'target_role_name' in Job Template Extra Variables (e.g., rhel_stig_with_rollback, windows_stig_with_rollback, or any custom role)."
+            fail_msg: "Set 'target_role_name' in Job Template Extra Variables."
 
-        - name: Verify target host is reachable
-          ansible.builtin.wait_for:
-            host: "{{ ansible_host | default(inventory_hostname) }}"
-            port: "{{ _target_port }}"
-            timeout: 15
-            state: started
-          delegate_to: localhost
+        - name: Verify target host is reachable over configured connection
+          ansible.builtin.wait_for_connection:
+            connect_timeout: 10
+            timeout: 20
           become: false
 
         - name: Gather facts from target host
